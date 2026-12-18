@@ -52,6 +52,8 @@ class Runner_History:
         parser.add_argument("--seed", type=int, help="Random seed. Overrides config file if provided.")
         parser.add_argument("--max_iterations", type=int, help="Maximum number of training iterations. Overrides config file if provided.")
         self.args = parser.parse_args()
+        if self.args.task in ("G1", "G1_Ball"):
+            parser.error("G1 and G1_Ball use single-frame observations. Omit --history.")
 
     # Override config file with args if needed
     def _update_cfg_from_args(self):

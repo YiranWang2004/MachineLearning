@@ -14,6 +14,7 @@ from utils.model import *
 from utils.buffer import ExperienceBuffer
 from utils.utils import discount_values, surrogate_loss
 from utils.recorder import Recorder
+from utils.g1_stages import apply_g1_stage, KICK_STAGES, KICK_SIGMAS
 
 
 class Runner:
@@ -51,7 +52,14 @@ class Runner:
         parser.add_argument("--rl_device", type=str, help="Device for the RL algorithm. Overrides config file if provided.")
         parser.add_argument("--seed", type=int, help="Random seed. Overrides config file if provided.")
         parser.add_argument("--max_iterations", type=int, help="Maximum number of training iterations. Overrides config file if provided.")
+        parser.add_argument("--stage", choices=KICK_STAGES, help="Manual training stage for G1 (1, 2) or G1_Ball.")
+        parser.add_argument("--kick_sigma", type=float, choices=KICK_SIGMAS, help="G1_Ball direction sigma in stages 5 and 6.")
+        parser.add_argument("--log_dir", help="Output directory for this run.")
+        parser.add_argument("--start_iteration", type=int, help="Iterations already saved in this run.")
         self.args = parser.parse_args()
+        if self.args.start_iteration is not None:
+            if not self.args.log_dir or self.args.start_iteration < 0 or (self.args.start_iteration and not self.args.checkpoint):
+                parser.error("--start_iteration requires a run directory and a checkpoint for nonzero progress")
 
     # Override config file with args if needed
     def _update_cfg_from_args(self):
@@ -64,6 +72,7 @@ class Runner:
                     self.cfg["env"][arg] = getattr(self.args, arg)
                 else:
                     self.cfg["basic"][arg] = getattr(self.args, arg)
+        apply_g1_stage(self.cfg, self.args.stage, self.args.kick_sigma)
         if not self.test:
             self.cfg["viewer"]["record_video"] = False
 
@@ -89,7 +98,11 @@ class Runner:
         self.model.load_state_dict(model_dict["model"], strict=False)
         try:
             self.optimizer.load_state_dict(model_dict["optimizer"])
+            if self.args.start_iteration:
+                self.learning_rate = self.optimizer.param_groups[0]["lr"]
         except Exception as e:
+            if self.args.log_dir:
+                raise
             print(f"Failed to load optimizer: {e}")
 
     def train(self):
@@ -98,7 +111,7 @@ class Runner:
         obs = obs.to(self.device)
         privileged_obs = infos["privileged_obs"].to(self.device)
         deadzone = torch.tensor([0.0001] * self.env.num_actions, device=self.device)
-        for it in range(self.cfg["basic"]["max_iterations"]):
+        for it in range(self.cfg["basic"].get("start_iteration", 0), self.cfg["basic"]["max_iterations"]):
             # within horizon_length, env.step() is called with same act
             for n in range(self.cfg["runner"]["horizon_length"]):
                 self.buffer.update_data("obses", n, obs)
@@ -225,7 +238,9 @@ class Runner:
                 it,
             )
 
-            if (it + 1) % self.cfg["runner"]["save_interval"] == 0:
+            if (it + 1) % self.cfg["runner"]["save_interval"] == 0 or (
+                self.args.log_dir and it + 1 == self.cfg["basic"]["max_iterations"]
+            ):
                 self.recorder.save(
                     {
                         "model": self.model.state_dict(),

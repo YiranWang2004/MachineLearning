@@ -11,10 +11,11 @@ class Recorder:
     def __init__(self, cfg):
         self.cfg = cfg
         name = time.strftime("%Y-%m-%d-%H-%M-%S", time.localtime())
-        self.dir = os.path.join("logs", name)
-        os.makedirs(self.dir)
+        self.dir = cfg["basic"].get("log_dir") or os.path.join("logs", name)
+        resume = "start_iteration" in cfg["basic"]
+        os.makedirs(self.dir, exist_ok=resume)
         self.model_dir = os.path.join(self.dir, "nn")
-        os.mkdir(self.model_dir)
+        os.makedirs(self.model_dir, exist_ok=resume)
         self.writer = SummaryWriter(os.path.join(self.dir, "summaries"))
         if self.cfg["runner"]["use_wandb"]:
             wandb.init(
@@ -30,7 +31,8 @@ class Recorder:
         self.last_episode["steps"] = []
         self.episode_steps = None
 
-        with open(os.path.join(self.dir, "config.yaml"), "w") as file:
+        config_file = f"resume_{cfg['basic']['start_iteration']}.yaml" if resume else "config.yaml"
+        with open(os.path.join(self.dir, config_file), "w") as file:
             yaml.dump(self.cfg, file)
 
     def record_episode_statistics(self, done, ep_info, it, write_record=False):
@@ -70,7 +72,9 @@ class Recorder:
     def save(self, model_dict, it):
         path = os.path.join(self.model_dir, "model_{}.pth".format(it))
         print("Saving model to {}".format(path))
-        torch.save(model_dict, path)
+        # Interrupted writes must not be selected by a subsequent resume.
+        torch.save(model_dict, path + ".tmp")
+        os.replace(path + ".tmp", path)
 
     def _mean(self, data):
         if len(data) == 0:

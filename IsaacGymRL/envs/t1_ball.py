@@ -107,28 +107,21 @@ class T1_Ball(BaseTask):
         for i in range(len(termination_contact_names)):
             self.termination_contact_indices[i] = self.gym.find_asset_rigid_body_index(robot_assets[0], termination_contact_names[i])
 
-        rbs_list = self.gym.get_asset_rigid_body_shape_indices(robot_assets[0])
-        self.feet_indices = torch.zeros(len(asset_cfg["foot_names"]), dtype=torch.long, device=self.device)
-        self.foot_shape_indices = []
-        for i in range(len(asset_cfg["foot_names"])):
-            indices = self.gym.find_asset_rigid_body_index(robot_assets[0], asset_cfg["foot_names"][i])
-            if indices == -1:
-                raise Exception("Foot Name Index Unknown!")
-            self.feet_indices[i] = indices
-            self.foot_shape_indices += list(range(rbs_list[indices].start, rbs_list[indices].start + rbs_list[indices].count))
-
-        for other_index in range(1, len(robot_assets)):
-            self.feet_indices2 = torch.zeros(len(asset_cfg["foot_names"]), dtype=torch.long, device=self.device)
-            self.foot_shape_indices2 = []
-            for i in range(len(asset_cfg["foot_names"])):
-                indices = self.gym.find_asset_rigid_body_index(robot_assets[other_index], asset_cfg["foot_names"][i])
-                if indices == -1:
-                    raise Exception("Foot Name Index Unknown!")
-                self.feet_indices2[i] = indices
-                self.foot_shape_indices2 += list(range(rbs_list[indices].start, rbs_list[indices].start + rbs_list[indices].count))
-
-            if (self.feet_indices != self.feet_indices2).any() or self.foot_shape_indices != self.foot_shape_indices2:
-                raise Exception(f'Assets {other_index} have different foot shape indices!')
+        # Body state tensors share an ordering. Mesh and biased box feet can have
+        # different shape counts, so resolve their shape ranges per asset.
+        foot_bodies = None
+        foot_shapes = []
+        for asset in robot_assets:
+            bodies = [self.gym.find_asset_rigid_body_index(asset, name) for name in asset_cfg["foot_names"]]
+            if -1 in bodies or (foot_bodies is not None and bodies != foot_bodies):
+                raise ValueError(f"Missing or inconsistent foot body indices: {bodies}")
+            foot_bodies = bodies
+            ranges = self.gym.get_asset_rigid_body_shape_indices(asset)
+            foot_shapes.append([
+                shape for body in bodies
+                for shape in range(ranges[body].start, ranges[body].start + ranges[body].count)
+            ])
+        self.feet_indices = torch.tensor(foot_bodies, dtype=torch.long, device=self.device)
 
         self.origin_indices = torch.zeros(2, dtype=torch.long, device=self.device)
         for i in range(len(asset_cfg["origin_names"])):
@@ -163,13 +156,14 @@ class T1_Ball(BaseTask):
             pos = self.env_origins[i].clone()
             start_pose.p = gymapi.Vec3(*pos)
 
-            actor_handle = self.gym.create_actor(env_handle, robot_assets[i % len(robot_assets)], start_pose, asset_cfg["name"], i, asset_cfg["self_collisions"], 0)
+            asset_idx = i % len(robot_assets)
+            actor_handle = self.gym.create_actor(env_handle, robot_assets[asset_idx], start_pose, asset_cfg["name"], i, asset_cfg["self_collisions"], 0)
             self.gym.set_actor_dof_properties(env_handle, actor_handle, dof_props)
             body_props = self.gym.get_actor_rigid_body_properties(env_handle, actor_handle)
             body_props = self._process_rigid_body_props(body_props, i)
             self.gym.set_actor_rigid_body_properties(env_handle, actor_handle, body_props, recomputeInertia=True)
             shape_props = self.gym.get_actor_rigid_shape_properties(env_handle, actor_handle)
-            shape_props = self._process_rigid_shape_props(shape_props)
+            shape_props = self._process_rigid_shape_props(shape_props, foot_shapes[asset_idx])
             self.gym.set_actor_rigid_shape_properties(env_handle, actor_handle, shape_props)
             self.gym.enable_actor_dof_force_sensors(env_handle, actor_handle)
             self.envs.append(env_handle)
@@ -293,8 +287,8 @@ class T1_Ball(BaseTask):
             props[j].invMass = 1.0 / props[j].mass
         return props
 
-    def _process_rigid_shape_props(self, props):
-        for i in self.foot_shape_indices:
+    def _process_rigid_shape_props(self, props, foot_shape_indices):
+        for i in foot_shape_indices:
             props[i].friction = apply_randomization(0.0, self.cfg["randomization"].get("friction"))
             props[i].compliance = apply_randomization(0.0, self.cfg["randomization"].get("compliance"))
             props[i].restitution = apply_randomization(0.0, self.cfg["randomization"].get("restitution"))
@@ -890,8 +884,9 @@ class T1_Ball(BaseTask):
         cos_dir = torch.cos(global_direction)
         self.ball_end_target[env_ids, 0] = self.ball_root_states[env_ids, 0] + cos_dir * self.range[env_ids]
         self.ball_end_target[env_ids, 1] = self.ball_root_states[env_ids, 1] + sin_dir * self.range[env_ids]
-        self.ball_kick_pose[env_ids, 0] = self.ball_root_states[env_ids, 0] + cos_dir * -0.35
-        self.ball_kick_pose[env_ids, 1] = self.ball_root_states[env_ids, 1] + sin_dir * -0.35
+        initial_x = self.cfg["rewards"]["ball_parameters"].get("initial_kick_pose_x", -0.35)
+        self.ball_kick_pose[env_ids, 0] = self.ball_root_states[env_ids, 0] + cos_dir * initial_x
+        self.ball_kick_pose[env_ids, 1] = self.ball_root_states[env_ids, 1] + sin_dir * initial_x
         self.current_kick_pose_distance[env_ids] = torch.norm(self.ball_kick_pose[env_ids, :2] - self.base_pos[env_ids, 0:2], dim=1)
         self.current_kick_pose_distance[env_ids] = torch.norm(self.ball_root_states[env_ids, 0:2] - self.base_pos[env_ids, 0:2], dim=1)
         self.last_kick_pose_distance[env_ids] = self.current_kick_pose_distance[env_ids]
@@ -1034,7 +1029,8 @@ class T1_Ball(BaseTask):
 
         l_dis, r_dis = self._helper_ball_sole_distance()
         min_distance = torch.minimum(l_dis, r_dis)
-        ball_request_reset_ids_checks = ((self.ball_close_to_kick_pose < 1.0) & (min_distance < 0.5) & (min_distance > 0.25) & (self.ball_kicked_counter == 0)).nonzero(as_tuple=False).flatten()
+        request_min, request_max = self.cfg["commands"].get("request_distance", (0.25, 0.5))
+        ball_request_reset_ids_checks = ((self.ball_close_to_kick_pose < 1.0) & (min_distance < request_max) & (min_distance > request_min) & (self.ball_kicked_counter == 0)).nonzero(as_tuple=False).flatten()
         ball_request_reset_mask = torch_rand_float(
                 0, 1, (len(ball_request_reset_ids_checks), 1), device=self.device
             ).squeeze(1) < self.cfg["commands"]["reset_ball_request"]
@@ -1181,7 +1177,9 @@ class T1_Ball(BaseTask):
         self.current_kick_pose_distance[:] = torch.norm(self.ball_kick_pose[:, :2] - self.base_pos[:, :2], dim=1)
 
         # 9.1) Randomly apply some ball velocity again
-        apply_ball_force_candidates = (self.ball_kicked_counter == 0) & (~self.changed_ball_vel) & (min_distance > 0.35) & (min_distance < 0.55)
+        vel_min, vel_max = self.cfg["commands"].get("velocity_distance", (0.35, 0.55))
+        in_velocity_range = (min_distance > vel_min) & (min_distance < vel_max)
+        apply_ball_force_candidates = (self.ball_kicked_counter == 0) & (~self.changed_ball_vel) & in_velocity_range
         apply_ball_force_candidates_ids = apply_ball_force_candidates.nonzero(as_tuple=False).flatten()
         apply_ball_force_candidates_mask = torch_rand_float(
                 0, 1, (len(apply_ball_force_candidates_ids), 1), device=self.device
@@ -1193,7 +1191,7 @@ class T1_Ball(BaseTask):
         self.changed_ball_vel[apply_ball_force_ids] = True
         
         # 9.2) Randomly apply some ball velocity again, but this time in kick direction
-        apply_ball_force_candidates = (self.ball_kicked_counter == 0) & (~self.changed_ball_vel) & (min_distance > 0.35) & (min_distance < 0.55) & (self.kick_pose_translation_ratio < 1) & (self.ball_pos[:, 0] > 0)
+        apply_ball_force_candidates = (self.ball_kicked_counter == 0) & (~self.changed_ball_vel) & in_velocity_range & (self.kick_pose_translation_ratio < 1) & (self.ball_pos[:, 0] > 0)
         apply_ball_force_candidates_ids = apply_ball_force_candidates.nonzero(as_tuple=False).flatten()
         apply_ball_force_candidates_mask = torch_rand_float(
                 0, 1, (len(apply_ball_force_candidates_ids), 1), device=self.device

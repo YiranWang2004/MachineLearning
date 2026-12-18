@@ -139,11 +139,13 @@ $ python train.py --history --task=K1 --headless=0
 
 We support the following tasks:
 
-| Task        | K1 Name         | T1 Name         |
-| =========== | =============== | =============== |
-| Walking     | **K1**          | **T1**          |
-| Kicking     | **K1_Ball**     | **T1_Ball**     |
-| Standing Up | **K1_Stand_Up** | **T1_Stand_Up** |
+| Task        | K1 Name         | T1 Name         | G1 Name |
+| ----------- | --------------- | --------------- | ------- |
+| Walking     | **K1**          | **T1**          | **G1** (single frame) |
+| Kicking     | **K1_Ball**     | **T1_Ball**     | **G1_Ball** |
+| Standing Up | **K1_Stand_Up** | **T1_Stand_Up** | — |
+
+For Unitree G1, use the [G1 training guide](envs/G1.md) for both tasks. Omit `--history` so the walking and kicking networks use the same input layout.
 
 #### Configurations
 

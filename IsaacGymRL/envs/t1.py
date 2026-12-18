@@ -772,8 +772,6 @@ class T1(BaseTask):
             device=self.device,
         )
 
-        self.obs_buf[:] = self.obs_buf.roll(shifts=-1, dims=1)
-
         noise_gravity = torch.clone(self.projected_gravity)
         noise_ang_vel = torch.clone(self.base_ang_vel)
         noise_dof_vel = torch.clone(self.custom_dof_vel)
@@ -788,6 +786,24 @@ class T1(BaseTask):
         noise_dof_pos[self.not_still_envs] = apply_randomization(noise_dof_pos[self.not_still_envs], self.cfg["noise"]["dof_pos"])
         noise_dof_pos[self.still_envs] = apply_randomization(noise_dof_pos[self.still_envs], self.cfg["noise"]["dof_pos_stand"])
 
+        self._assemble_actor_observations(commands_scale, noise_gravity, noise_ang_vel, noise_dof_pos, noise_dof_vel)
+
+        self.privileged_obs_buf[:] = torch.cat(
+            (
+                self.base_mass_scaled,
+                apply_randomization(self.base_lin_vel, self.cfg["noise"].get("lin_vel")) * self.cfg["normalization"]["lin_vel"],
+                apply_randomization(self.base_pos[:, 2] - self.terrain.terrain_heights(self.base_pos), self.cfg["noise"].get("height")).unsqueeze(-1),
+                self.pushing_forces[:, 0, :] * self.cfg["normalization"]["push_force"],
+                self.pushing_torques[:, 0, :] * self.cfg["normalization"]["push_torque"],
+                self.zero_obs.unsqueeze(-1),
+                self.zero_obs.unsqueeze(-1),
+            ),
+            dim=-1,
+        )
+        self.extras["privileged_obs"] = self.privileged_obs_buf
+
+    def _assemble_actor_observations(self, commands_scale, noise_gravity, noise_ang_vel, noise_dof_pos, noise_dof_vel):
+        self.obs_buf[:] = self.obs_buf.roll(shifts=-1, dims=1)
         self.obs_buf[:, -1] = torch.cat(
             (
                 noise_gravity * self.cfg["normalization"]["gravity"],
@@ -822,20 +838,6 @@ class T1(BaseTask):
             ),
             dim=-1,
         )
-
-        self.privileged_obs_buf[:] = torch.cat(
-            (
-                self.base_mass_scaled,
-                apply_randomization(self.base_lin_vel, self.cfg["noise"].get("lin_vel")) * self.cfg["normalization"]["lin_vel"],
-                apply_randomization(self.base_pos[:, 2] - self.terrain.terrain_heights(self.base_pos), self.cfg["noise"].get("height")).unsqueeze(-1),
-                self.pushing_forces[:, 0, :] * self.cfg["normalization"]["push_force"],
-                self.pushing_torques[:, 0, :] * self.cfg["normalization"]["push_torque"],
-                self.zero_obs.unsqueeze(-1),
-                self.zero_obs.unsqueeze(-1),
-            ),
-            dim=-1,
-        )
-        self.extras["privileged_obs"] = self.privileged_obs_buf
 
     # ------------ reward functions----------------
     def _reward_terminate(self):
