@@ -18,6 +18,7 @@ from utils.g1_stages import apply_g1_stage, KICK_STAGES, KICK_SIGMAS
 
 
 class Runner:
+    mirrored = False
 
     def __init__(self, test=False):
         self.test = test
@@ -34,7 +35,7 @@ class Runner:
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
         self._load()
 
-        self.buffer = ExperienceBuffer(self.cfg["runner"]["horizon_length"], self.env.num_envs, self.device)
+        self.buffer = ExperienceBuffer(self.cfg["runner"]["horizon_length"], self.env.num_envs * (2 if self.mirrored else 1), self.device)
         self.buffer.add_buffer("actions", (self.env.num_actions,))
         self.buffer.add_buffer("obses", (self.env.num_obs,))
         self.buffer.add_buffer("privileged_obses", (self.env.num_privileged_obs,))
@@ -52,11 +53,15 @@ class Runner:
         parser.add_argument("--rl_device", type=str, help="Device for the RL algorithm. Overrides config file if provided.")
         parser.add_argument("--seed", type=int, help="Random seed. Overrides config file if provided.")
         parser.add_argument("--max_iterations", type=int, help="Maximum number of training iterations. Overrides config file if provided.")
-        parser.add_argument("--stage", choices=KICK_STAGES, help="Manual training stage for G1 (1, 2) or G1_Ball.")
-        parser.add_argument("--kick_sigma", type=float, choices=KICK_SIGMAS, help="G1_Ball direction sigma in stages 5 and 6.")
+        parser.add_argument("--stage", choices=KICK_STAGES, help="Curriculum stage for walking (1, 2) or kicking.")
+        parser.add_argument("--kick_sigma", type=float, choices=KICK_SIGMAS, help="Kick direction sigma in stages 5 and 6.")
         parser.add_argument("--log_dir", help="Output directory for this run.")
         parser.add_argument("--start_iteration", type=int, help="Iterations already saved in this run.")
         self.args = parser.parse_args()
+        if self.mirrored and self.args.task in ("G1", "G1_Ball", "Q1_WalkForKick", "Q1_Ball", "Q1_Stand_Up"):
+            parser.error(f"{self.args.task} uses single-frame observations. Omit --history.")
+        if self.args.task == "Q1" and not self.mirrored and not self.test:
+            parser.error("Q1 walking requires --history. Use Q1_WalkForKick for single-frame training.")
         if self.args.start_iteration is not None:
             if not self.args.log_dir or self.args.start_iteration < 0 or (self.args.start_iteration and not self.args.checkpoint):
                 parser.error("--start_iteration requires a run directory and a checkpoint for nonzero progress")
@@ -227,6 +232,7 @@ class Runner:
             #symmetry_loss /= self.cfg["runner"]["mini_epochs"]
             self.recorder.record_statistics(
                 {
+                    **(self.env.collect_statistics() if hasattr(self.env, "collect_statistics") else {}),
                     "value_loss": mean_value_loss,
                     "actor_loss": mean_actor_loss,
                     "bound_loss": mean_bound_loss,

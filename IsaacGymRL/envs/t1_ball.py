@@ -328,7 +328,7 @@ class T1_Ball(BaseTask):
         self.extras = {}
         self.extras["rew_terms"] = {}
         
-        self.waist_shift = 1 if self.cfg["algorithm"]["use_waist"] else 0
+        self.waist_shift = self.num_dofs - 12 if self.cfg["algorithm"]["use_waist"] else 0
 
         # get gym state tensors
         actor_root_state = self.gym.acquire_actor_root_state_tensor(self.sim)
@@ -601,11 +601,13 @@ class T1_Ball(BaseTask):
         pitch_joints = [0, 3, 4, 6, 9, 10]
         roll_joints = [1, 5, 7, 11]
         other_joints = [2, 8]
-        if self.cfg["algorithm"]["use_waist"]:
-            pitch_joints = [j + 1 for j in pitch_joints]
-            roll_joints = [j + 1 for j in roll_joints]
-            other_joints = [j + 1 for j in other_joints]
-            other_joints.append(0)
+        if self.waist_shift:
+            pitch_joints = [j + self.waist_shift for j in pitch_joints]
+            roll_joints = [j + self.waist_shift for j in roll_joints]
+            # The first waist joint is yaw. Q1 also has roll in slot 1.
+            if self.waist_shift == 2:
+                roll_joints.append(1)
+            other_joints = [j + self.waist_shift for j in other_joints] + [0]
 
         pitch_cols = torch.tensor(pitch_joints, device=self.device)
         roll_cols = torch.tensor(roll_joints, device=self.device)
@@ -1762,13 +1764,13 @@ class T1_Ball(BaseTask):
         if not self.cfg["algorithm"]["use_waist"]:
             print("Waist is not supported! Remove reward function!")
             raise Exception("Waist is not supported! Remove reward function!")
-        return torch.square(self.dof_pos[:, 0]) + torch.square(self.actions_raw[:, 0])
+        return (self.dof_pos[:, :self.waist_shift].square() + self.actions_raw[:, :self.waist_shift].square()).sum(dim=-1)
 
     def _reward_waist_action(self):
         if not self.cfg["algorithm"]["use_waist"]:
             print("Waist is not supported! Remove reward function!")
             raise Exception("Waist is not supported! Remove reward function!")
-        return torch.abs(self.last_actions[:,0] - self.actions[:,0])
+        return torch.abs(self.last_actions[:, :self.waist_shift] - self.actions[:, :self.waist_shift]).sum(dim=-1)
 
 ##### Ball Reward ####
 

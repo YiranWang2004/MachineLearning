@@ -249,7 +249,7 @@ class T1(BaseTask):
         self.extras = {}
         self.extras["rew_terms"] = {}
         
-        self.waist_shift = 1 if self.cfg["algorithm"]["use_waist"] else 0
+        self.waist_shift = self.num_dofs - 12 if self.cfg["algorithm"]["use_waist"] else 0
 
         # get gym state tensors
         actor_root_state = self.gym.acquire_actor_root_state_tensor(self.sim)
@@ -446,10 +446,9 @@ class T1(BaseTask):
         # Apply offsets to better learn handling not perfect calibrated robots
         pitch_joints = [0, 3, 4, 6, 9, 10]
         other_joints = [1, 2, 5, 7, 8, 11]
-        if self.cfg["algorithm"]["use_waist"]:
-            pitch_joints = [j + 1 for j in pitch_joints]
-            other_joints = [j + 1 for j in other_joints]
-            other_joints.append(0)
+        if self.waist_shift:
+            pitch_joints = [j + self.waist_shift for j in pitch_joints]
+            other_joints = [j + self.waist_shift for j in other_joints] + list(range(self.waist_shift))
 
         pitch_cols = torch.tensor(pitch_joints, device=self.device)
         other_cols = torch.tensor(other_joints, device=self.device)
@@ -1076,11 +1075,34 @@ class T1(BaseTask):
         if not self.cfg["algorithm"]["use_waist"]:
             print("Waist is not supported! Remove reward function!")
             raise Exception("Waist is not supported! Remove reward function!")
-        return torch.square(self.dof_pos[:, 0]) + torch.square(self.actions_raw[:, 0])
+        return (self.dof_pos[:, :self.waist_shift].square() + self.actions_raw[:, :self.waist_shift].square()).sum(dim=-1)
 
     def _reward_waist_action(self):
         if not self.cfg["algorithm"]["use_waist"]:
             print("Waist is not supported! Remove reward function!")
             raise Exception("Waist is not supported! Remove reward function!")
-        return torch.abs(self.last_raw_actions[:,0] - self.actions_raw[:,0])
+        return torch.abs(self.last_raw_actions[:, :self.waist_shift] - self.actions_raw[:, :self.waist_shift]).sum(dim=-1)
 
+
+class SingleFrameWalk(T1):
+    """Use T1 velocity tracking with the single-frame T1_Ball actor layout."""
+
+    def _assemble_actor_observations(self, commands_scale, noise_gravity, noise_ang_vel, noise_dof_pos, noise_dof_vel):
+        norm = self.cfg["normalization"]
+        phase = 2 * torch.pi * self.gait_process
+        moving = (self.actions_gait > 1.0e-8).unsqueeze(-1)
+        # Commands occupy the future relative ball x/y and kick direction slots.
+        # Reserve the final 11 inputs for kick flags, velocity, direction, range and last ball xy.
+        self.obs[:] = torch.cat(
+            (
+                noise_gravity * norm["gravity"],
+                noise_ang_vel * norm["ang_vel"],
+                self.commands * commands_scale,
+                torch.stack((torch.cos(phase), torch.sin(phase)), dim=-1) * moving,
+                noise_dof_pos * norm["dof_pos"],
+                noise_dof_vel * norm["dof_vel"],
+                self.actions,
+                self.zero_obs[:, None].expand(-1, 11),
+            ),
+            dim=-1,
+        )

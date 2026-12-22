@@ -145,6 +145,8 @@ We support the following tasks:
 | Kicking     | **K1_Ball**     | **T1_Ball**     | **G1_Ball** |
 | Standing Up | **K1_Stand_Up** | **T1_Stand_Up** | — |
 
+For Qyro Q1 V3, see the [Q1 training guide](envs/Q1.md). Run `python train_q1.py --dry-run` to preview the walk, single-frame pretraining, kick and stand-up stages.
+
 For Unitree G1, use the [G1 training guide](envs/G1.md) for both tasks. Omit `--history` so the walking and kicking networks use the same input layout.
 
 #### Configurations

@@ -1,4 +1,4 @@
-"""Manual G1 curriculum from envs/readme.md. Apply once to a fresh YAML config."""
+"""Shared G1 and Q1 curriculum from envs/readme.md. Apply once to a fresh YAML config."""
 
 # The T1 notes specify only the endpoints for sole yaw. The two intermediate
 # values are G1 presets. Stage 3d corresponds to the second "3" in the notes.
@@ -9,14 +9,15 @@ KICK_SIGMAS = (0.25, 0.2, 0.15, 0.1, 0.05)
 
 def apply_g1_stage(cfg, stage, kick_sigma=None):
     task = cfg["basic"]["task"]
-    if kick_sigma is not None and (task != "G1_Ball" or stage not in ("5", "6a", "6b")):
-        raise ValueError("--kick_sigma requires G1_Ball stage 5, 6a or 6b")
+    is_kick = task in ("G1_Ball", "Q1_Ball")
+    if kick_sigma is not None and (not is_kick or stage not in ("5", "6a", "6b")):
+        raise ValueError("--kick_sigma requires a kick task at stage 5, 6a or 6b")
     if stage is None:
         return
-    if task == "G1" and stage in ("1", "2"):
+    if task in ("G1", "Q1", "Q1_WalkForKick") and stage in ("1", "2"):
         cfg["rewards"]["use_swing_reward_scaling"] = stage == "2"
         return
-    if task != "G1_Ball" or stage not in KICK_STAGES:
+    if not is_kick or stage not in KICK_STAGES:
         raise ValueError(f"Unsupported stage {stage} for {task}")
 
     algorithm = cfg["algorithm"]
@@ -73,4 +74,4 @@ def apply_g1_stage(cfg, stage, kick_sigma=None):
     scales.update(ball_kick_direction=5.0, ball_walk_speed=0.75)
     ball["heavy_ball"] = 0.0001 * fraction
     if stage == "6b":
-        ball.update(kick_pose_increase_value=0.2, ball_distance_offset=0.83, ball_rotation_offset=0.2)
+        ball.update(kick_pose_increase_value=0.2, ball_distance_offset=0.7 if task == "Q1_Ball" else 0.83, ball_rotation_offset=0.2)

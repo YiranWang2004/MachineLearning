@@ -1,105 +1,25 @@
 import os
-import glob
-import yaml
-import argparse
-import numpy as np
-import random
 import time
 import signal
 import imageio
-from envs import *
 import torch
 import torch.nn.functional as F
-from utils.model import *
-from utils.buffer import ExperienceBuffer
 from utils.utils import discount_values, surrogate_loss
 from utils.recorder import Recorder
 
 
-class Runner_History:
+from utils.runner import Runner
 
-    def __init__(self, test=False):
-        self.test = test
-        # prepare the environment
-        self._get_args()
-        self._update_cfg_from_args()
-        self._set_seed()
-        task_class = eval(self.cfg["basic"]["task"])
-        self.env = task_class(self.cfg)
 
-        self.device = self.cfg["basic"]["rl_device"]
-        self.learning_rate = self.cfg["algorithm"]["learning_rate"]
-        self.model = ActorCritic(self.env.num_actions, self.env.num_obs, self.env.num_privileged_obs).to(self.device)
-        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.learning_rate)
-        self._load()
-
-        self.buffer = ExperienceBuffer(self.cfg["runner"]["horizon_length"], self.env.num_envs*2, self.device)
-        self.buffer.add_buffer("actions", (self.env.num_actions,))
-        self.buffer.add_buffer("obses", (self.env.num_obs,))
-        self.buffer.add_buffer("privileged_obses", (self.env.num_privileged_obs,))
-        self.buffer.add_buffer("rewards", ())
-        self.buffer.add_buffer("dones", (), dtype=bool)
-        self.buffer.add_buffer("time_outs", (), dtype=bool)
-
-    def _get_args(self):
-        parser = argparse.ArgumentParser()
-        parser.add_argument("--task", required=True, type=str, help="Name of the task to run.")
-        parser.add_argument("--checkpoint", type=str, help="Path of the model checkpoint to load. Overrides config file if provided.")
-        parser.add_argument("--num_envs", type=int, help="Number of environments to create. Overrides config file if provided.")
-        parser.add_argument("--headless", type=bool, help="Run headless without creating a viewer window. Overrides config file if provided.")
-        parser.add_argument("--sim_device", type=str, help="Device for physics simulation. Overrides config file if provided.")
-        parser.add_argument("--rl_device", type=str, help="Device for the RL algorithm. Overrides config file if provided.")
-        parser.add_argument("--seed", type=int, help="Random seed. Overrides config file if provided.")
-        parser.add_argument("--max_iterations", type=int, help="Maximum number of training iterations. Overrides config file if provided.")
-        self.args = parser.parse_args()
-        if self.args.task in ("G1", "G1_Ball"):
-            parser.error("G1 and G1_Ball use single-frame observations. Omit --history.")
-
-    # Override config file with args if needed
-    def _update_cfg_from_args(self):
-        cfg_file = os.path.join("envs", "{}.yaml".format(self.args.task))
-        with open(cfg_file, "r", encoding="utf-8") as f:
-            self.cfg = yaml.load(f.read(), Loader=yaml.FullLoader)
-        for arg in vars(self.args):
-            if getattr(self.args, arg) is not None:
-                if arg == "num_envs":
-                    self.cfg["env"][arg] = getattr(self.args, arg)
-                else:
-                    self.cfg["basic"][arg] = getattr(self.args, arg)
-        if not self.test:
-            self.cfg["viewer"]["record_video"] = False
-
-    def _set_seed(self):
-        if self.cfg["basic"]["seed"] == -1:
-            self.cfg["basic"]["seed"] = np.random.randint(0, 10000)
-        print("Setting seed: {}".format(self.cfg["basic"]["seed"]))
-
-        random.seed(self.cfg["basic"]["seed"])
-        np.random.seed(self.cfg["basic"]["seed"])
-        torch.manual_seed(self.cfg["basic"]["seed"])
-        os.environ["PYTHONHASHSEED"] = str(self.cfg["basic"]["seed"])
-        torch.cuda.manual_seed(self.cfg["basic"]["seed"])
-        torch.cuda.manual_seed_all(self.cfg["basic"]["seed"])
-
-    def _load(self):
-        if not self.cfg["basic"]["checkpoint"]:
-            return
-        if (self.cfg["basic"]["checkpoint"] == "-1") or (self.cfg["basic"]["checkpoint"] == -1):
-            self.cfg["basic"]["checkpoint"] = sorted(glob.glob(os.path.join("logs", "**/*.pth"), recursive=True), key=os.path.getmtime)[-1]
-        print("Loading model from {}".format(self.cfg["basic"]["checkpoint"]))
-        model_dict = torch.load(self.cfg["basic"]["checkpoint"], map_location=self.device, weights_only=True)
-        self.model.load_state_dict(model_dict["model"], strict=False)
-        try:
-            self.optimizer.load_state_dict(model_dict["optimizer"])
-        except Exception as e:
-            print(f"Failed to load optimizer: {e}")
+class Runner_History(Runner):
+    mirrored = True
 
     def train(self):
         self.recorder = Recorder(self.cfg)
         obs, infos = self.env.reset()
         obs = obs.to(self.device)
         privileged_obs = infos["privileged_obs"].to(self.device)
-        for it in range(self.cfg["basic"]["max_iterations"]):
+        for it in range(self.cfg["basic"].get("start_iteration", 0), self.cfg["basic"]["max_iterations"]):
             # within horizon_length, env.step() is called with same act
             for n in range(self.cfg["runner"]["horizon_length"]):
                 if self.cfg["algorithm"]["learn_ball"]:
@@ -239,7 +159,9 @@ class Runner_History:
                 it,
             )
 
-            if (it + 1) % self.cfg["runner"]["save_interval"] == 0:
+            if (it + 1) % self.cfg["runner"]["save_interval"] == 0 or (
+                self.args.log_dir and it + 1 == self.cfg["basic"]["max_iterations"]
+            ):
                 self.recorder.save(
                     {
                         "model": self.model.state_dict(),
@@ -250,20 +172,8 @@ class Runner_History:
             print("epoch: {}/{}".format(it + 1, self.cfg["basic"]["max_iterations"]))
 
     def _mirror_obs_batch_walk(self, obs_batch):
-        """
-        obs_batch: tensor shape (..., obs_dim)
-        returns mirrored_obs_batch with same shape
-          [ projected_gravity(3),
-            base_ang_vel(3),
-            commands(3),
-            gait_cos(1),
-            gait_sin(1),
-            dof_pos_diff(12 [+1 waist]),
-            dof_vel(12 [+1 waist]),
-            actions(12 legs + 1 extra [+1 waist]),
-          ]
-        """
-
+        """Reflect each frame and the final velocity block, including waist yaw and roll."""
+        waist = self.env.waist_shift
         x = obs_batch
         orig_shape = x.shape
         flat = x.reshape(-1, orig_shape[-1])  # (N, obs_dim)
@@ -280,11 +190,11 @@ class Runner_History:
             bag_idx = slice(idx, idx+3); idx += 3
 
             if self.cfg["algorithm"]["use_waist"]:
-                dof_pos_waist_idx = idx; idx += 1
+                dof_pos_waist_idx = slice(idx, idx+waist); idx += waist
             dof_pos_idx = slice(idx, idx+12); idx += 12
 
             if self.cfg["algorithm"]["use_waist"]:
-                action_waist_idx = idx; idx += 1
+                action_waist_idx = slice(idx, idx+waist); idx += waist
             actions_idx = slice(idx, idx+12); idx += 12  # 12 legs
 
             # 1) projected_gravity: mirror y (index 1)
@@ -324,15 +234,15 @@ class Runner_History:
         gait_sin_idx = idx; idx += 1
         
         #if self.cfg["algorithm"]["use_waist"]:
-        #    dof_pos_waist_idx = idx; idx += 1
+        #    dof_pos_waist_idx = slice(idx, idx+waist); idx += waist
         #dof_pos_idx = slice(idx, idx+12); idx += 12
         
         if self.cfg["algorithm"]["use_waist"]:
-            dof_vel_waist_idx = idx; idx += 1
+            dof_vel_waist_idx = slice(idx, idx+waist); idx += waist
         dof_vel_idx = slice(idx, idx+12); idx += 12
         
         #if self.cfg["algorithm"]["use_waist"]:
-        #    action_waist_idx = idx; idx += 1
+        #    action_waist_idx = slice(idx, idx+waist); idx += waist
         #actions_idx = slice(idx, idx+12); idx += 12  # 12 legs
 
         # 1) projected_gravity: mirror y (index 1)
@@ -592,48 +502,12 @@ class Runner_History:
         return out.reshape(orig_shape).clone()
 
     def _mirror_action_batch(self, action_batch):
-        """
-        Mirrors actions with 2 legs (6 DOFs each) + optional waist + 1 extra action at the end.
-        Input: (..., 13|14)
-        - [0]        : waist (optional, sign-flipped if present)
-        - [0..5]     : left leg
-        - [6..11]    : right leg
-        - [12]       : extra action (unchanged)
-        """
-        orig_shape = action_batch.shape
-        flat = action_batch.reshape(-1, orig_shape[-1])
-
-        # --- optional waist ---
-        start_idx = 0
-        waist = None
-        if self.cfg["algorithm"]["use_waist"]:
-            start_idx = 1
-            waist = -flat[:, :1].clone()   # immer neuer Tensor
-
-        # --- Beine ---
-        legs = flat[:, start_idx:start_idx+12].reshape(-1, 2, 6)   # (batch, 2, 6)
-
-        # swap left/right
-        legs_swapped = legs[:, [1, 0], :]
-
-        # flip mask für roll/yaw/ankleRoll (1, 2, 5)
-        flip_local = [1, 2, 5]
-        flip_mask = torch.ones_like(legs_swapped)
-        flip_mask[:, :, flip_local] = -1.0
-
-        legs_flipped = legs_swapped * flip_mask
-        mirrored_legs = legs_flipped.reshape(-1, 12)
-
-        # --- Rest (extra action) ---
-        extra = flat[:, start_idx+12:].clone()
-
-        # --- final concat ---
-        if self.cfg["algorithm"]["use_waist"]:
-            out = torch.cat([waist, mirrored_legs, extra], dim=-1)
-        else:
-            out = torch.cat([mirrored_legs, extra], dim=-1)
-
-        return out.reshape(orig_shape).clone()
+        """Mirror waist joint(s) and legs, leaving the gait frequency unchanged."""
+        start = self.env.waist_shift
+        legs = action_batch[..., start:start+12].reshape(*action_batch.shape[:-1], 2, 6)
+        mirrored = legs.flip(-2)
+        mirrored[..., [1, 2, 5]] *= -1
+        return torch.cat((-action_batch[..., :start], mirrored.flatten(-2), action_batch[..., -1:]), dim=-1)
 
     def play(self):
         obs, infos = self.env.reset()

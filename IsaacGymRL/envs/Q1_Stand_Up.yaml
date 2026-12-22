@@ -1,0 +1,369 @@
+basic:
+  checkpoint: null # set to -1 to load last saved model
+  headless: false
+  max_iterations: 10000 # set the maximum number of learning iterations to train for
+  sim_device: "cuda:0" # device for physics simulation
+  rl_device: "cuda:0" # device for the RL algorithm
+  seed: 42 # seed - set to -1 to choose random seed
+  description: ""
+
+env:
+  num_envs: 1024
+  num_observations: 73
+  num_privileged_obs: 38
+  num_actions: 22
+  env_spacing: 1.  # not used with plane terrain
+
+runner:
+  horizon_length: 24
+  mini_epochs: 20
+  save_interval: 100
+  use_wandb: false
+
+viewer:
+  pos: [36., 5., 2.]  # [m]
+  lookat: [50., 5., 0.]  # [m]
+  record_video: false  # only in play
+  record_interval: 5.  # [s]
+  record_env_idx: 0
+
+algorithm:
+  e_clip: 0.1
+  learning_rate: 1.e-5
+  gamma: 0.98
+  lam: 0.95
+  bound_coef: 1.0
+  entropy_coef: -0.007
+  desired_kl: 0.01 # later down to 0.003
+  symmetry_coef: 1.e-2
+  use_waist: true
+  entropy_range:
+    min: -11
+    max: -10
+  learning_rate_range:
+    min: 1.e-5
+    max: 1.e-2
+
+sim:
+  dt: 0.002
+  substeps: 1
+  up_axis: "z"
+  gravity: [0.0, 0.0, -9.81]
+  physics_engine: "physx" # "physx" or "flex"
+  physx:
+    num_threads: 4 # Number of worker threads per scene used by PhysX - for CPU PhysX only.
+    solver_type: 1 # 0: pgs, 1: tgs
+    num_position_iterations: 4
+    num_velocity_iterations: 1
+    contact_offset: 0.01
+    rest_offset: 0.0
+    bounce_threshold_velocity: 0.2
+    max_depenetration_velocity: 1.0
+    default_buffer_size_multiplier: 5.0
+    max_gpu_contact_pairs: 8388608 # 8*1024*1024
+    num_subscenes: 8 # Splits the simulation into N physics scenes and runs each one in a separate thread
+    contact_collection: 1 # 0: CC_NEVER (don't collect contact info), 1: CC_LAST_SUBSTEP (collect only contacts on last substep), 2: CC_ALL_SUBSTEPS (broken - do not use!)
+
+asset:
+  file: &full_body "resources/Q1/urdf/q1_v3.urdf"
+  file_mesh: *full_body
+  name: "Q1_Stand_Up"
+  base_name: "pelvis"
+  foot_names: ["left_ankle_roll_link", "right_ankle_roll_link"]
+  lower_body_names: ["left_hip_pitch_link", "right_hip_pitch_link"]
+  head_name: ["head_link"]
+  disable_gravity: false
+  default_dof_drive_mode: 3 # see GymDofDriveModeFlags (0 is none, 1 is pos tgt, 2 is vel tgt, 3 effort)
+  collapse_fixed_joints: true # bug: if collapse_fixed_joints = false, foot doesn't collide with ground
+  fix_base_link: false # fix the base of the robot
+  self_collisions: 0 # 1 to disable, 0 to enable...bitwise filter
+  replace_cylinder_with_capsule: false # replace collision cylinders with capsules, leads to faster/more stable simulation
+  flip_visual_attachments: false # Some .obj meshes must be flipped from y-up to z-up
+  density: 0.001
+  angular_damping: 0.
+  linear_damping: 0.
+  max_angular_velocity: 1000.
+  max_linear_velocity: 1000.
+  armature: 0.
+  thickness: 0.01
+  feet_edge_pos: [[ 0.104,  0.033, -0.040],
+                  [ 0.104, -0.033, -0.040],
+                  [-0.057,  0.033, -0.040],
+                  [-0.057, -0.033, -0.040]] # x,y,z [m]
+  feet_sole_pos: [0, 0, -0.040]
+  ankle_ids: []
+
+init_state:
+  pos: [0.0, 0.0, 0.0] # x,y,z [m]
+  rot: [0.0, 0.0, 0.0, 1.0] # x,y,z,w [quat]
+  lin_vel: [0.0, 0.0, 0.0]  # x,y,z [m/s]
+  ang_vel: [0.0, 0.0, 0.0]  # x,y,z [rad/s]
+  default_joint_angles: {hip_pitch: -0.22, knee: 0.50, ankle_pitch: -0.28,
+                         left_hip_roll: -0.02, left_hip_yaw: -0.02,
+                         right_hip_roll: 0.02, right_hip_yaw: 0.02,
+                         left_shoulder_roll: 0.18, right_shoulder_roll: -0.18,
+                         elbow: 1.4, default: 0.}
+
+control:
+  # Q1 StandUpConfig. The original URDF supplies the per-joint torque limits.
+  stiffness: {hip: 30., knee: 30., ankle: 20., waist_roll: 80., waist_yaw: 30., shoulder: 20., elbow: 20.}
+  damping: {hip: 1.5, knee: 1.5, ankle: 1.5, waist_roll: 3.5, waist_yaw: 1.5, shoulder: 1.5, elbow: 1.5}
+  joint_armature: 0.004
+  action_scale: 1.
+  decimation: 10
+
+terrain:
+  type: "trimesh" # "plane" or "trimesh"
+  static_friction: 1.0  # [-]
+  dynamic_friction: 1.0  # [-]
+  restitution: 0.        # [-]
+  # trimesh only:
+  terrain_length: 10.
+  terrain_width: 10.
+  border_size: 15.
+  num_terrains: 8
+  terrain_proportions: [0.0, 0.0, 0.5, 0.5, 0.0] # terrain types: [plane, slope, random, discrete]
+  slope: 0.1
+  random_height: 0.1 # set to 1% when learning ball kicking
+  discrete_height: 0.02 # set to 1% when learning ball kicking
+  horizontal_scale: 0.1
+  vertical_scale: 0.005
+  slope_threshold: 2.0
+  friction:
+    range: [0.1, 2.0]
+    operation: "additive"
+    distribution: "uniform"
+  patch_size: 10
+
+commands:
+  resampling_time_s: [3., 10.]
+  gait_frequency: [1.5, 2] # min max [Hz]
+  use_spawn_variants: false
+  spawn_height_offset: 0.04
+  # BEGIN retarget.py
+  support_path: resources/Q1/support.csv
+  ref_pose_front:
+    poses:
+      - [0.100025, -0.001449, 0.032022, 0.0, -0.077362, 7.0e-06, 0.100025, 0.001449, -0.032022, 0.0, -0.077362, -7.0e-06, 0.0, 0.0, 0.289123, 0.178716, 0.154455, 1.559839, 0.289123, -0.178716, -0.154455, 1.559839]
+      - [0.042258, 0.34928, 0.025349, 0.0, -0.026415, 0.000255, 0.042258, -0.34928, -0.025349, 0.0, -0.026415, -0.000255, 0.0, 0.0, 0.932007, 0.303502, 0.027669, -0.605597, 0.932007, -0.303502, -0.027669, -0.605597]
+      - [-0.266447, 0.345585, -0.060698, 0.0, -0.069543, -0.00571, -0.266447, -0.345585, 0.060698, 0.0, -0.069543, 0.00571, 0.0, 0.0, 0.118657, 0.173047, -0.016531, -0.604335, 0.118657, -0.173047, 0.016531, -0.604335]
+      - [-3.0543, -0.318556, -0.105427, 2.308173, -0.7854, -0.058028, -3.0543, 0.318556, 0.105427, 2.308173, -0.7854, 0.058028, 0.0, 0.0, -1.545082, 0.246902, 0.058367, 0.218445, -1.545082, -0.246902, -0.058367, 0.218445]
+      - [-3.052721, -0.33135, -0.041866, 2.318819, -0.107737, 0.03282, -3.052721, 0.33135, 0.041866, 2.318819, -0.107737, -0.03282, 0.0, 0.0, -1.513815, 0.243335, -0.055914, 1.571089, -1.513815, -0.243335, 0.055914, 1.571089]
+      - [-2.487488, -0.260018, -0.245178, 2.4435, -0.450004, 0.055554, -2.487488, 0.260018, 0.245178, 2.4435, -0.450004, -0.055554, 0.0, 0.0, -1.125428, 0.203789, -0.098741, 1.567564, -1.125428, -0.203789, 0.098741, 1.567564]
+      - [-0.22, -0.02, -0.02, 0.5, -0.28, 0.0, -0.22, 0.02, 0.02, 0.5, -0.28, -0.0, 0.0, 0.0, 0.0, 0.18, 0.0, 1.4, 0.0, -0.18, -0.0, 1.4]
+    torso:
+      - [0.0, 1.57]
+      - [0.0, 1.6]
+      - [0.0, 1.6]
+      - [0.0, 1.6]
+      - [0.0, 0.96]
+      - [0.0, 0.61]
+      - [0.0, 0.0]
+    torso_weight: [0.1, 0.1, 0.1, 0.1, 0.5, 1.0, 1.0]
+    arm_weight: [1.0, 1.0, 0.25, 0.25, 0.5, 0.5, 0.25]
+    leg_weight: [0.5, 0.5, 0.5, 1.0, 1.0, 0.25, 0.5]
+    min_height: [0.074631, 0.086127, 0.186379, 0.228497, 0.158229, 0.181532, 0.415888]
+    time: [1, 1.0, 0.5, 1.0, 0.5, 0.25, 1.0]
+    ankle_yaw_hip_roll_weights:
+      - [1, 1, 1, 1]
+      - [1, 1, 1, 1]
+      - [1, 1, 1, 0.25]
+      - [1, 1, 0.5, 0.25]
+      - [0.25, 1, 0.25, 0.25]
+      - [0.1, 1, 0.1, 0.25]
+      - [0.1, 1, 0.1, 0.25]
+    arm_vel_penalty: [5, 5, 1, 1, 1, 1, 1]
+    feet_slip_jump_penalty: [false, false, false, true, true, true, true]
+    extra_balance_penalty: [false, false, false, false, false, true, true]
+  ref_pose_back:
+    poses:
+      - [0.068975, -0.000688, 0.022213, 0.0, -0.052576, -6.0e-06, 0.068975, 0.000688, -0.022213, 0.0, -0.052576, 6.0e-06, 0.0, 0.0, 0.040903, 0.170114, -0.091128, 1.58651, 0.040903, -0.170114, 0.091128, 1.58651]
+      - [0.068975, -0.000688, 0.022213, 0.0, -0.052576, -6.0e-06, 0.068975, 0.000688, -0.022213, 0.0, -0.052576, 6.0e-06, 0.0, 0.0, -0.030361, 2.7925, -1.5708, 0.170503, -0.030361, -2.7925, 1.5708, 0.170503]
+      - [-0.898465, -0.022963, -0.074175, 1.96684, -0.22472, 0.014147, -0.898465, 0.022963, 0.074175, 1.96684, -0.22472, -0.014147, 0.0, 0.0, -0.363365, 2.626714, -1.479856, 0.800214, -0.363365, -2.626714, 1.479856, 0.800214]
+      - [0.451589, -0.035186, 0.131418, 1.727685, 0.318, -0.040633, 0.451589, 0.035186, -0.131418, 1.727685, 0.318, 0.040633, 0.0, 0.0, -0.732961, 2.682687, -1.445648, 0.440968, -0.732961, -2.682687, 1.445648, 0.440968]
+      - [1.570792, -0.532712, 0.258057, 1.09941, -0.381476, 0.234385, 1.570792, 0.532712, -0.258057, 1.09941, -0.381476, -0.234385, 0.0, 0.0, -1.031815, 2.521015, -1.570742, 0.696612, -1.031815, -2.521015, 1.570742, 0.696612]
+      - [1.570789, -0.337845, 0.336787, 0.833333, -0.589004, -0.010898, 1.570789, 0.337845, -0.336787, 0.833333, -0.589004, 0.010898, 0.0, 0.0, -0.928829, 2.7925, -1.525813, 1.6581, -0.928829, -2.7925, 1.525813, 1.6581]
+      - [-0.22, -0.02, -0.02, 0.5, -0.28, 0.0, -0.22, 0.02, 0.02, 0.5, -0.28, -0.0, 0.0, 0.0, 0.0, 0.18, 0.0, 1.4, 0.0, -0.18, -0.0, 1.4]
+    torso:
+      - [0.0, -1.57]
+      - [0.0, -1.57]
+      - [0.0, -1.57]
+      - [0.0, -2.0]
+      - [0.0, -2.44]
+      - [0.0, -1.57]
+      - [0.0, 0.0]
+    torso_weight: [0.1, 0.1, 0.1, 0.1, 0.5, 1.0, 1.0]
+    arm_weight: [1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.25]
+    leg_weight: [0.5, 0.5, 0.5, 0.5, 0.5, 0.25, 0.5]
+    min_height: [0.088247, 0.088247, 0.088247, 0.287425, 0.387954, 0.404178, 0.415888]
+    time: [1.0, 1.5, 0.5, 0.5, 0.75, 0.75, 1.0]
+    ankle_yaw_hip_roll_weights:
+      - [1, 1, 1, 1]
+      - [1, 1, 1, 1]
+      - [1, 1, 0.25, 0.25]
+      - [0.1, 1, 0.1, 0.25]
+      - [0.1, 1, 0.1, 0.25]
+      - [0.1, 1, 0.1, 0.25]
+      - [0.1, 1, 0.1, 0.25]
+    arm_vel_penalty: [5, 5, 1, 1, 1, 1, 1]
+    feet_slip_jump_penalty: [false, false, false, true, true, true, true]
+    extra_balance_penalty: [false, false, false, false, true, true, true]
+  # END retarget.py
+
+normalization:
+  gravity: 1.0
+  lin_vel: 1.0
+  ang_vel: 1.0
+  dof_pos: 1.0
+  dof_vel: 0.1
+  push_force: 0.1
+  push_torque: 0.5
+  clip_actions: 3.0
+  filter_weight: 0.3
+
+noise:
+  gravity:
+    range: [0., 0.01]
+    operation: "additive"
+    distribution: "gaussian"
+  lin_vel:
+    range: [0., 0.05]
+    operation: "additive"
+    distribution: "gaussian"
+  ang_vel:
+    range: [0., 0.1]
+    operation: "additive"
+    distribution: "gaussian"
+  dof_pos:
+    range: [0., 0.01]
+    operation: "additive"
+    distribution: "gaussian"
+  dof_vel:
+    range: [0., 0.1]
+    operation: "additive"
+    distribution: "gaussian"
+  height:
+    range: [0., 0.02]
+    operation: "additive"
+    distribution: "gaussian"
+  initial_torso:
+    range: [0., 0.1]
+    operation: "additive"
+    distribution: "gaussian"
+
+randomization:
+  clip_initial_dofs: true
+  init_dof_pos:
+    range: [0., 0.05]
+    operation: "additive"
+    distribution: "gaussian"
+  init_base_pos_xy:
+    range: [-1., 1.]
+    operation: "additive"
+    distribution: "uniform"
+
+  kick_interval_s: 2.5
+  kick_lin_vel:
+    range: [0., 0.15]
+    operation: "additive"
+    distribution: "gaussian"
+  kick_ang_vel:
+    range: [0., 0.02]
+    operation: "additive"
+    distribution: "gaussian"
+
+  push_interval_s: 5.
+  push_duration_s: 2.
+  push_force:
+    range: [0., 10.]
+    operation: "additive"
+    distribution: "gaussian"
+  push_torque:
+    range: [0., 2.]
+    operation: "additive"
+    distribution: "gaussian"
+
+  dof_stiffness:
+    range: [0.95, 1.05]
+    operation: "scaling"
+    distribution: "uniform"
+  dof_damping:
+    range: [0.95, 1.05]
+    operation: "scaling"
+    distribution: "uniform"
+  dof_friction:
+    range: [0.0, 2.0]
+    operation: "additive"
+    distribution: "uniform"
+
+  friction:
+    range: [0.1, 2.0]
+    operation: "additive"
+    distribution: "uniform"
+  compliance:
+    range: [0.5, 1.5]
+    operation: "additive"
+    distribution: "uniform"
+  restitution:
+    range: [0.1, 0.9]
+    operation: "additive"
+    distribution: "uniform"
+
+  base_com:
+    range: [-0.1, 0.1]
+    operation: "additive"
+    distribution: "uniform"
+  base_mass:
+    range: [0.8, 1.2]
+    operation: "scaling"
+    distribution: "uniform"
+  other_com:
+    range: [-0.005, 0.005]
+    operation: "additive"
+    distribution: "uniform"
+  other_mass:
+    range: [0.98, 1.02]
+    operation: "scaling"
+    distribution: "uniform"
+
+rewards:
+  scales:
+    tracking_ref_pose: 5 # If all joints and the torso orientation are on point, this is the max reward
+    orientation: -5.
+    torques: -2.e-4
+    torque_tiredness: -1.e-2
+    power: -2.e-3
+    lin_vel_z: -2.
+    ang_vel_xy: -0.2
+    dof_vel: -1.e-3
+    dof_acc: -1.e-7
+    root_acc: -1.e-5
+    action_rate: -3.
+    dof_pos_limits: -1.
+    actions_in_range: -1.
+    action_pos_limits: -1.
+    feet_slip: -0.1
+    fall: -100.
+    body_parts_vel_z: -0.1
+    leg_torso_deviation_penalty: -10
+    jump: -10
+    collision: -0.01
+    feet_distance: -1
+    #body_in_soles: -10
+
+  episode_length_s: 10.
+  terminate_vel: 500.
+  terminate_time: 0.1
+  penalize_contacts_on: [head_link, shoulder, elbow, wrist, hip, knee, ankle_pitch]
+  only_positive_rewards: false # if true negative total rewards are clipped at zero (avoids early termination problems)
+  tracking_joint_sigma: 0.5
+  tracking_torso_sigma: 0.15
+  tracking_joint_max_torso_diff_sigma: 0.25
+  penalty_joint_first_keyframe_threshold: 0.1
+  penalty_joint_threshold: 0.5
+  penalty_torso_threshold: 0.25
+  tracking_penalty_torso_weight: 0.5
+  soft_dof_pos_limit: 1. # percentage of urdf limits, values above this limit are penalized
+  soft_dof_vel_limit: 1.
+  soft_torque_limit: 1.
+  feet_distance_ref: 0.163

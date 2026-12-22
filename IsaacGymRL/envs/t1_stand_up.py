@@ -20,6 +20,10 @@ from utils.utils import apply_randomization
 
 
 class T1_Stand_Up(BaseTask):
+    head = slice(0, 2)
+    arms = slice(2, 10)
+    leg_group = slice(10, None)  # Includes waist on T1, as in its original rewards.
+    leg_start = -12
 
     def __init__(self, cfg):
         super().__init__(cfg)
@@ -37,7 +41,7 @@ class T1_Stand_Up(BaseTask):
         dof_props = self.gym.get_asset_dof_properties(robot_asset_simple)
         dof_props["damping"].fill(0.1)
         dof_props["friction"].fill(0.0)
-        dof_props["armature"].fill(0.01)
+        dof_props["armature"].fill(self.cfg["control"].get("joint_armature", 0.01))
             
         self.num_dofs = self.gym.get_asset_dof_count(robot_asset_simple)
         self.num_bodies = self.gym.get_asset_rigid_body_count(robot_asset_simple)
@@ -101,12 +105,12 @@ class T1_Stand_Up(BaseTask):
                 raise Exception("Lower Body Index Unknown!")
             self.lower_body_indices[i] = indices
 
-        self.head_indices = torch.zeros(2, dtype=torch.long, device=self.device)
+        self.head_indices = torch.zeros(len(asset_cfg["head_name"]), dtype=torch.long, device=self.device)
         for i in range(len(asset_cfg["head_name"])):
             indices = self.gym.find_asset_rigid_body_index(robot_asset_simple, asset_cfg["head_name"][i])
             if indices == -1:
                 raise Exception("Head Index Unknown!")
-            self.lower_body_indices[i] = indices
+            self.head_indices[i] = indices
 
         base_init_state_list = (
             self.cfg["init_state"]["pos"] + self.cfg["init_state"]["rot"] + self.cfg["init_state"]["lin_vel"] + self.cfg["init_state"]["ang_vel"]
@@ -358,7 +362,7 @@ class T1_Stand_Up(BaseTask):
         self.num_keyframes[0] = len(self.cfg["commands"]["ref_pose_front"]["poses"])
         self.num_keyframes[1] = len(self.cfg["commands"]["ref_pose_back"]["poses"])
 
-        self.current_stand_up_info = torch.zeros(self.num_envs, 3, dtype=torch.int, device=self.device) # ([front|back], keyframe_index)
+        self.current_stand_up_info = torch.zeros(self.num_envs, 3, dtype=torch.int, device=self.device) # direction, target frame, initial frame
         self.current_stand_up_timer = torch.zeros(self.num_envs, dtype=torch.float, device=self.device)
 
         # Num_Joints, Torso_Roll, Torso_Pitch, Ref_Min_Height
@@ -436,6 +440,7 @@ class T1_Stand_Up(BaseTask):
         self.current_stand_up_info[env_ids, 1] = torch.randint(low=0, high=self.num_keyframes[0], size=(len(env_ids), 1), device=self.device).int().squeeze(1)
         # Force 20% envs to start from the start
         self.current_stand_up_info[env_ids, 1] = torch.where(torch_rand_float(0, 1, (len(env_ids), 1), device=self.device).squeeze(1) < 0.20, 0, self.current_stand_up_info[env_ids, 1])
+        self.current_stand_up_info[env_ids, 2] = self.current_stand_up_info[env_ids, 1]
         self.current_stand_up_timer[env_ids] = 0
         self.start_joint_poses[env_ids, :-1] = self.get_up_poses[self.current_stand_up_info[env_ids, 0], self.current_stand_up_info[env_ids, 1], :self.num_actions+len(self.cfg["commands"]["ref_pose_front"]["torso"][0])]
         self.start_joint_poses[env_ids, -1] = self.torso_height[self.current_stand_up_info[env_ids, 0], self.current_stand_up_info[env_ids, 1]]
@@ -507,6 +512,8 @@ class T1_Stand_Up(BaseTask):
             self.dof_pos[env_ids] = apply_randomization(base_poses, self.cfg["randomization"].get("init_dof_pos"))
         else:
             self.dof_pos[env_ids] = apply_randomization(self.get_up_poses[self.current_stand_up_info[env_ids, 0], self.current_stand_up_info[env_ids, 1], :self.num_actions], self.cfg["randomization"].get("init_dof_pos"))
+        if self.cfg["randomization"].get("clip_initial_dofs", False):
+            self.dof_pos[env_ids] = self.dof_pos[env_ids].clip(self.dof_pos_limits[:, 0], self.dof_pos_limits[:, 1])
         self.dof_vel[env_ids] = 0.0
         self.prev_dof_pos[env_ids] = self.dof_pos[env_ids]
         self.last_dof_vel[env_ids] = 0.0
@@ -836,20 +843,14 @@ class T1_Stand_Up(BaseTask):
         diff_to_target = current_pos_view - self.current_target_pose
         joint_reward_single = torch.exp(-torch.square(diff_to_target[:,:-3]) / self.cfg["rewards"]["tracking_joint_sigma"])
 
-        # Ankle roll and hip rolls have less weight in the later stages
-        #                                     -6            -5          -4     -3       -2          -1
-        # Joint sequence: [head], [arms], [hip pitch, hip **roll**, hip yaw, knee, ankle pitch, ankle **roll]
-        joint_reward_single[:, 2:10] *= self.arm_weight[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1]].unsqueeze(-1) # arms
-        joint_reward_single[:, 10:] *= self.leg_weight[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1]].unsqueeze(-1) # legs
-
-        joint_reward_single[:, -5-6] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 0] # hip roll
-        joint_reward_single[:, -4-6] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 1] # hip yaw
-        joint_reward_single[:, -2-6] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 2] # ankle pitch
-        joint_reward_single[:, -1-6] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 3] # ankle roll
-        joint_reward_single[:, -5] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 0] # hip roll
-        joint_reward_single[:, -4] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 1] # hip yaw
-        joint_reward_single[:, -2] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 2] # ankle pitch
-        joint_reward_single[:, -1] *= self.ankle_yaw_hip_roll_weights[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1], 3] # ankle roll
+        direction, frame = self.current_stand_up_info[:, 0], self.current_stand_up_info[:, 1]
+        joint_reward_single[:, self.arms] *= self.arm_weight[direction, frame].unsqueeze(-1)
+        joint_reward_single[:, self.leg_group] *= self.leg_weight[direction, frame].unsqueeze(-1)
+        # Hip roll, hip yaw, ankle pitch and ankle roll on both legs.
+        weights = self.ankle_yaw_hip_roll_weights[direction, frame]
+        for index, offset in enumerate((1, 2, 4, 5)):
+            joint_reward_single[:, self.leg_start + offset] *= weights[:, index]
+            joint_reward_single[:, self.leg_start + 6 + offset] *= weights[:, index]
 
         # Scale with torso error to prevent policy learning stupid movements
         torso_diff_joint_scaling = torch.exp(-torch.square(diff_to_target[:,-3:-1]) / self.cfg["rewards"]["tracking_joint_max_torso_diff_sigma"]).sum(dim=-1) / 2.0
@@ -884,7 +885,7 @@ class T1_Stand_Up(BaseTask):
         # First keyframe shall have stronger penalty
         joint_penalty_threshold[first_keyframe_envs, :-3] = self.cfg["rewards"]["penalty_joint_first_keyframe_threshold"] * (1.0 - ratio).unsqueeze(-1) + ratio.unsqueeze(-1) * self.cfg["rewards"]["penalty_joint_threshold"]
         # Head shall always have strong penalty
-        joint_penalty_threshold[:, 0:2] = self.cfg["rewards"]["penalty_joint_first_keyframe_threshold"]
+        joint_penalty_threshold[:, self.head] = self.cfg["rewards"]["penalty_joint_first_keyframe_threshold"]
 
         # calc joint reward
         joint_reward = (torch.abs(diff_to_target[:,:-3]) - joint_penalty_threshold[:, :-3]).clip(min=0.0).sum(dim=-1) * (1.0 - self.cfg["rewards"]["tracking_penalty_torso_weight"])
@@ -923,8 +924,8 @@ class T1_Stand_Up(BaseTask):
     def _reward_dof_vel(self):
         # Penalize dof velocities
         ratio = torch.ones_like(self.dof_vel)
-        ratio[:, :10] = 2 # Head and Arms shall get punished hard for fast movements
-        ratio[:, 2:10] = self.arm_vel_penalty[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1]].unsqueeze(-1)
+        ratio[:, self.head] = 2
+        ratio[:, self.arms] = self.arm_vel_penalty[self.current_stand_up_info[:, 0],self.current_stand_up_info[:, 1]].unsqueeze(-1)
         return torch.sum(torch.square(self.dof_vel * ratio), dim=-1)
 
     def _reward_dof_acc(self):
@@ -939,7 +940,8 @@ class T1_Stand_Up(BaseTask):
     def _reward_action_rate(self):
         # Penalize changes in actions
         action_diff = self.last_actions - self.actions
-        action_diff[:, :10] *= 1.5 # Head and arms more penalty
+        action_diff[:, self.head] *= 1.5
+        action_diff[:, self.arms] *= 1.5
         reward = torch.sum(torch.square(action_diff), dim=-1)
         reward[self.current_stand_up_info[:, 1] == 0] *= 2.0 # First keyframe shall get interpolated smoothly
         return reward
@@ -981,9 +983,9 @@ class T1_Stand_Up(BaseTask):
     def _reward_torque_tiredness(self):
         # Penalize torque tiredness
         ratio = torch.ones_like(self.torques)
-        ratio[:, 2:10] = 2
+        ratio[:, self.arms] = 2
         max_clip = torch.ones_like(self.torques)
-        max_clip[:, 2:10] = 2
+        max_clip[:, self.arms] = 2
         return torch.sum(torch.square(self.torques * ratio / self.torque_limits).clip(max=max_clip), dim=-1)
 
     def _reward_power(self):

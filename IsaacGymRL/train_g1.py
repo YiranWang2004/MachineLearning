@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent
 
 class Stage(NamedTuple):
     task: str
-    stage: str
+    stage: Optional[str]
     iterations: int
     sigma: Optional[float] = None
 
@@ -38,22 +38,27 @@ PLAN = (
 )
 
 
-def launch(run_dir, dry_run=False, resume=False):
+def launch(run_dir, dry_run=False, resume=False, *, stages=PLAN, history_tasks=(), fresh_tasks=()):
+    """Run one process per stage, optionally starting a new policy at task boundaries."""
     print(f"Run directory: {run_dir}", flush=True)
-    print(f"Total PPO iterations: {sum(s.iterations for s in PLAN)}", flush=True)
+    print(f"Total PPO iterations: {sum(s.iterations for s in stages)}", flush=True)
     if not dry_run:
         plan_file = run_dir / "plan.json"
-        plan = [stage._asdict() for stage in PLAN]
+        plan = [stage._asdict() for stage in stages]
         if resume:
             if not plan_file.is_file() or json.loads(plan_file.read_text()) != plan:
-                raise ValueError("Missing or incompatible G1 training plan")
+                raise ValueError("Missing or incompatible training plan")
         else:
             run_dir.mkdir(parents=True)
             plan_file.write_text(json.dumps(plan, indent=2) + "\n")
 
     checkpoint = None
-    for number, phase in enumerate(PLAN, 1):
-        name = f"{number:02d}_{phase.task}_{phase.stage}"
+    for number, phase in enumerate(stages, 1):
+        if phase.task in fresh_tasks and (number == 1 or stages[number - 2].task != phase.task):
+            checkpoint = None
+        name = f"{number:02d}_{phase.task}"
+        if phase.stage is not None:
+            name += f"_{phase.stage}"
         folder = run_dir / name
         target = folder / "nn" / f"model_{phase.iterations}.pth"
         completed = 0
@@ -73,16 +78,20 @@ def launch(run_dir, dry_run=False, resume=False):
 
         cmd = [
             sys.executable, "-u", "train.py", "--headless=1",
-            f"--task={phase.task}", f"--stage={phase.stage}",
+            f"--task={phase.task}",
             f"--max_iterations={phase.iterations}", f"--log_dir={folder}",
         ]
+        if phase.task in history_tasks:
+            cmd.append("--history")
+        if phase.stage is not None:
+            cmd.append(f"--stage={phase.stage}")
         if phase.sigma is not None:
             cmd.append(f"--kick_sigma={phase.sigma}")
         if checkpoint is not None:
             cmd.append(f"--checkpoint={checkpoint}")
         if resume and folder.exists():
             cmd.append(f"--start_iteration={completed}")
-        print(f"[{number}/{len(PLAN)}] {name} ({completed}/{phase.iterations})", flush=True)
+        print(f"[{number}/{len(stages)}] {name} ({completed}/{phase.iterations})", flush=True)
         print(shlex.join(cmd), flush=True)
         if not dry_run:
             subprocess.run(cmd, cwd=ROOT, check=True)
