@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from train_g1 import PLAN, launch
+import train_g1_history_walk_v2 as history
 
 
 class ScheduleTest(unittest.TestCase):
@@ -18,10 +19,32 @@ class ScheduleTest(unittest.TestCase):
 
     @staticmethod
     def save_checkpoint(cmd, **kwargs):
-        args = dict(arg[2:].split("=", 1) for arg in cmd if arg.startswith("--"))
+        args = dict(arg[2:].split("=", 1) for arg in cmd if arg.startswith("--") and "=" in arg)
         folder = Path(args["log_dir"]) / "nn"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"model_{args['max_iterations']}.pth").write_bytes(b"checkpoint")
+
+    @patch("train_g1.subprocess.run")
+    def test_independent_history_training_and_resume(self, run):
+        run.side_effect = self.save_checkpoint
+        history.launch(self.path)
+        self.assertEqual(run.call_count, 2)
+        first, second = [call.args[0] for call in run.call_args_list]
+        for cmd, stage, iterations in ((first, 1, 2000), (second, 2, 3000)):
+            self.assertIn("--task=G1_History_Walk_V2", cmd)
+            self.assertIn("--history", cmd)
+            self.assertIn(f"--stage={stage}", cmd)
+            self.assertIn(f"--max_iterations={iterations}", cmd)
+        self.assertFalse(any(s.startswith("--checkpoint=") for s in first))
+        self.assertIn(f"--checkpoint={self.path}/01_G1_History_Walk_V2_1/nn/model_2000.pth", second)
+        folder = self.path / "02_G1_History_Walk_V2_2" / "nn"
+        (folder / "model_3000.pth").rename(folder / "model_500.pth")
+        run.reset_mock()
+        history.launch(self.path, resume=True)
+        run.assert_called_once()
+        resumed = run.call_args.args[0]
+        self.assertIn("--start_iteration=500", resumed)
+        self.assertIn(f"--checkpoint={folder}/model_500.pth", resumed)
 
     @patch("train_g1.subprocess.run")
     def test_chain(self, run):

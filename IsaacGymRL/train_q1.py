@@ -1,4 +1,4 @@
-"""Launch Q1 history walk, independent kick pretraining, kick and full-body get-up."""
+"""Launch Q1 history walk, independent single-frame walk and kick training."""
 import argparse
 from datetime import datetime
 from pathlib import Path
@@ -12,13 +12,12 @@ PLAN = (
     Stage("Q1_WalkForKick", "1", 2000),
     Stage("Q1_WalkForKick", "2", 3000),
     *(phase._replace(task="Q1_Ball") for phase in G1_PLAN if phase.task == "G1_Ball"),
-    Stage("Q1_Stand_Up", None, 10000),
 )
 
 
 def launch(run_dir, dry_run=False, resume=False):
     launch_stages(run_dir, dry_run, resume, stages=PLAN, history_tasks=("Q1",),
-                  fresh_tasks=("Q1", "Q1_WalkForKick", "Q1_Stand_Up"))
+                  fresh_tasks=("Q1", "Q1_WalkForKick"))
 
 
 if __name__ == "__main__":

@@ -139,15 +139,15 @@ $ python train.py --history --task=K1 --headless=0
 
 We support the following tasks:
 
-| Task        | K1 Name         | T1 Name         | G1 Name |
+| Task        | K1 Name         | T1 Name         | G1+ Name |
 | ----------- | --------------- | --------------- | ------- |
-| Walking     | **K1**          | **T1**          | **G1** (single frame) |
+| Walking     | **K1**          | **T1**          | **G1** (single frame), **G1_History_Walk_V2** (10 frames) |
 | Kicking     | **K1_Ball**     | **T1_Ball**     | **G1_Ball** |
 | Standing Up | **K1_Stand_Up** | **T1_Stand_Up** | — |
 
-For Qyro Q1 V3, see the [Q1 training guide](envs/Q1.md). Run `python train_q1.py --dry-run` to preview the walk, single-frame pretraining, kick and stand-up stages.
+For Qyro Q1 V3, see the [Q1 training guide](envs/Q1.md). Run `python train_q1.py --dry-run` to preview the history walk, single-frame walk and kick stages.
 
-For Unitree G1, use the [G1 training guide](envs/G1.md) for both tasks. Omit `--history` so the walking and kicking networks use the same input layout.
+All three [G1+ tasks](envs/G1.md) use the pelvis IMU. Run `python train_g1_history_walk_v2.py` for the independent T1-style history walk or `python train_g1.py` for single-frame walking followed by kicking. Both launchers accept `--dry-run` and `--resume`.
 
 #### Configurations
 

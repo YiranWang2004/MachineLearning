@@ -107,7 +107,7 @@ control:
   # Same 50 Hz policy period as the Q1 MuJoCo walk preview, PD at 500 Hz.
   stiffness: {waist_yaw: 40., waist_roll: 80., hip: 80., knee: 80., ankle: 80.}
   damping: {waist_yaw: 1.5, waist_roll: 3., hip: 1.5, knee: 1.5, ankle: 1.5}
-  armature: {waist: 0.004, hip: 0.004, knee: 0.004, ankle: 0.004}
+  armature: {waist: 0.04, hip: 0.04, knee: 0.04, ankle: 0.04}
   # Waist yaw, roll, six left leg joints, six right leg joints.
   torque_clipping: &limits [36, 36, 36, 36, 36, 36, 22, 22, 36, 36, 36, 36, 22, 22]
   action_scale: 1.
@@ -375,7 +375,7 @@ rewards:
   terminate_vel: 400.
   terminate_time: 0.1
   terminate_contacts_on: []
-  penalize_contacts_on: [torso_link, head_link, wrist, waist_roll_link, pelvis, hip, knee, ankle_pitch]
+  penalize_contacts_on: [torso_link, waist_roll_link, pelvis, hip, knee, ankle_pitch]
   penalize_sole_contacts: ["left_ankle_roll_link", "right_ankle_roll_link"]
   only_positive_rewards: false # if true negative total rewards are clipped at zero (avoids early termination problems)
   tracking_sigma: [0.25, 0.25, 0.25] # tracking reward = exp(-error^2/sigma)

@@ -60,6 +60,8 @@ class Runner:
         self.args = parser.parse_args()
         if self.mirrored and self.args.task in ("G1", "G1_Ball", "Q1_WalkForKick", "Q1_Ball", "Q1_Stand_Up"):
             parser.error(f"{self.args.task} uses single-frame observations. Omit --history.")
+        if self.args.task == "G1_History_Walk_V2" and not self.mirrored:
+            parser.error("G1_History_Walk_V2 requires --history. Use G1 for single-frame walking.")
         if self.args.task == "Q1" and not self.mirrored and not self.test:
             parser.error("Q1 walking requires --history. Use Q1_WalkForKick for single-frame training.")
         if self.args.start_iteration is not None:

@@ -69,17 +69,18 @@ sim:
     contact_collection: 1 # 0: CC_NEVER (don't collect contact info), 1: CC_LAST_SUBSTEP (collect only contacts on last substep), 2: CC_ALL_SUBSTEPS (broken - do not use!)
 
 asset:
-  file: "resources/G1/G1_locomotion.urdf"
-  file2: "resources/G1/G1_locomotion_feet_box.urdf"
+  file: "resources/G1/G1Plus_locomotion.urdf"
+  file2: "resources/G1/G1Plus_locomotion_feet_box.urdf"
   name: "G1"
-  base_name: "waist_yaw_link"
+  base_name: "pelvis"
+  disturbance_body: "waist_yaw_link"  # Fixed upper body after merging the URDF links.
   foot_names: ["left_ankle_roll_link", "right_ankle_roll_link"]
   origin_names: ["left_hip_pitch_link", "right_hip_pitch_link"]
   disable_gravity: false
   default_dof_drive_mode: 3 # see GymDofDriveModeFlags (0 is none, 1 is pos tgt, 2 is vel tgt, 3 effort)
   collapse_fixed_joints: true # bug: if collapse_fixed_joints = false, foot doesn't collide with ground
   fix_base_link: false # fix the base of the robot
-  self_collisions: 0 # 1 to disable, 0 to enable...bitwise filter
+  self_collisions: -1 # Preserve the two pelvis/hip exclusions set on the asset.
   replace_cylinder_with_capsule: false # replace collision cylinders with capsules, leads to faster/more stable simulation
   flip_visual_attachments: false # Some .obj meshes must be flipped from y-up to z-up
   density: 0.001
@@ -103,12 +104,12 @@ init_state:
   default_joint_angles: {"hip_pitch": -0.1, "knee": 0.3, "ankle_pitch": -0.2, "default": 0.} # target angles when action = 0.0
 
 control:
-  # G1 simulation gains (10 Hz, damping ratio 2), reflected inertia in kg m^2.
-  stiffness: {waist_yaw: 40.1792, hip_pitch: 40.1792, hip_roll: 99.0984, hip_yaw: 40.1792, knee: 99.0984, ankle: 28.5012}
-  damping: {waist_yaw: 2.5579, hip_pitch: 2.5579, hip_roll: 6.3088, hip_yaw: 2.5579, knee: 6.3088, ankle: 1.8144}
-  armature: {waist_yaw: 0.01017752, hip_pitch: 0.01017752, hip_roll: 0.025101925, hip_yaw: 0.01017752, knee: 0.025101925, ankle: 0.00721945}
-  # Waist yaw, left leg, right leg in URDF joint order.
-  torque_clipping: &limits [88, 88, 139, 88, 139, 35, 35, 88, 139, 88, 139, 35, 35]
+  # g1_pl.xml reflected inertia (kg m^2), 10 Hz natural frequency and damping ratio 2.
+  stiffness: {waist_yaw: 40.149551, hip_pitch: 99.090828, hip_roll: 99.090828, hip_yaw: 40.149551, knee: 99.090828, ankle: 14.21223}
+  damping: {waist_yaw: 2.556, hip_pitch: 6.308318, hip_roll: 6.308318, hip_yaw: 2.556, knee: 6.308318, ankle: 0.904779}
+  armature: {waist_yaw: 0.01017, hip_pitch: 0.0251, hip_roll: 0.0251, hip_yaw: 0.01017, knee: 0.0251, ankle: 0.0036}
+  # Waist yaw, left leg, right leg in policy order.
+  torque_clipping: &limits [77, 121, 121, 77, 121, 61.5, 61.5, 121, 121, 77, 121, 61.5, 61.5]
   torque_prefered: *limits
   action_scale: 1.
   decimation: 10

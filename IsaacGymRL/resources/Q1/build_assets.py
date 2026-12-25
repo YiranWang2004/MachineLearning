@@ -10,6 +10,32 @@ def shift(origin, offset):
     origin.set("xyz", " ".join(f"{v - delta:.10g}" for v, delta in zip(xyz, offset)))
 
 
+def upper_body_collisions(robot):
+    # Like K1, keep the fixed head and arms for their mass and visuals only.
+    for link in robot.findall("link"):
+        name = link.get("name")
+        if name == "head_link" or any(part in name for part in ("shoulder", "elbow", "wrist")):
+            for collision in link.findall("collision"):
+                link.remove(collision)
+            link[-1].tail = "\n  "
+
+    # Bounds of Q1's five chest cylinders, in the torso frame.
+    torso = robot.find("link[@name='torso_link']")
+    *others, chest = torso.findall("collision")
+    for collision in others:
+        torso.remove(collision)
+    chest.find("origin").set("xyz", "-0.014 0 0.10525")
+    shape = chest.find("geometry/cylinder")
+    shape.tag = "box"
+    shape.attrib = {"size": "0.152 0.164 0.2005"}
+
+    # K1's lower cylinder follows the pelvis on Q1, below both movable waist joints.
+    pelvis = robot.find("link[@name='pelvis']")
+    horizontal, vertical = pelvis.findall("collision")
+    pelvis.remove(vertical)
+    horizontal.tail = vertical.tail
+
+
 def locomotion():
     tree = ET.parse(HERE / "q1_v3.urdf")
     robot = tree.getroot()
@@ -35,7 +61,7 @@ def locomotion():
     yaw.find("origin").set("xyz", "0 0 -0.041")
     robot.insert(1, yaw)
     robot.insert(2, roll)
-    # Keep the entire arm mass, inertia and collision geometry in the Q1 stand pose.
+    # Fix the arms in the Q1 stand pose without changing their inertial properties.
     for side, sign in (("left", 1), ("right", -1)):
         for part in ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow"):
             joint = joints[f"{side}_{part}_joint"]
@@ -46,6 +72,7 @@ def locomotion():
                 joint.find("origin").set("rpy", "0 1.4 0")
             for key in ("axis", "limit"):
                 joint.remove(joint.find(key))
+    upper_body_collisions(robot)
     return tree
 
 

@@ -70,6 +70,7 @@ class Q1Test(unittest.TestCase):
             np.testing.assert_allclose(*frames, atol=1e-6)
 
     def test_locomotion_variants(self):
+        full = ET.parse(SOURCE)
         for suffix, bias in [("Q1_locomotion", None), ("Q1_locomotion_feet_box", 0),
                              ("Ball_Q1_locomotion_feet_box_left_bias", .014),
                              ("Ball_Q1_locomotion_feet_box_right_bias", -.014)]:
@@ -77,6 +78,20 @@ class Q1Test(unittest.TestCase):
             joints = tree.findall("joint[@type='revolute']")
             self.assertEqual([j.get("name") for j in joints],
                              ["waist_yaw_joint", "waist_roll_joint"] + LEGS)
+            self.assertEqual(len(tree.findall("link/collision")), 16 if bias else 14)
+            torso = tree.find("link[@name='torso_link']")
+            self.assertEqual(len(torso.findall("collision/geometry/box")), 1)
+            pelvis = tree.find("link[@name='pelvis']")
+            self.assertEqual(len(pelvis.findall("collision/geometry/cylinder")), 1)
+            self.assertAlmostEqual(float(pelvis.find("collision/origin").get("rpy").split()[0]), 1.57)
+            for joint in tree.findall("joint[@type='fixed']"):
+                name = joint.find("child").get("link")
+                link = tree.find(f"link[@name='{name}']")
+                original = full.find(f"link[@name='{name}']")
+                self.assertIsNone(link.find("collision"), name)
+                for prop in ("inertial", "visual"):
+                    self.assertEqual([ET.tostring(node).strip() for node in link.findall(prop)],
+                                     [ET.tostring(node).strip() for node in original.findall(prop)], name)
             for side in ("left", "right"):
                 foot = tree.find(f"link[@name='{side}_ankle_roll_link']")
                 shapes = foot.findall("collision")
@@ -115,9 +130,11 @@ class Q1Test(unittest.TestCase):
                 for j in joints:
                     for gains in ("stiffness", "damping"):
                         self.assertEqual(sum(k in j.get("name") for k in control[gains]), 1)
-                if task != "Q1_Stand_Up":
+                if task == "Q1_Stand_Up":
+                    self.assertEqual(control["joint_armature"], .004)
+                else:
                     self.assertEqual(control["torque_clipping"], [float(j.find("limit").get("effort")) for j in joints])
-                    self.assertEqual(set(control["armature"].values()), {.004})
+                    self.assertEqual(control["armature"], dict.fromkeys(("waist", "hip", "knee", "ankle"), .04))
                     self.assertEqual(cfg["rewards"]["scales"]["waist_action"], -1)
         single, kick = configs["Q1_WalkForKick"], configs["Q1_Ball"]
         self.assertEqual(single["init_state"], kick["init_state"])

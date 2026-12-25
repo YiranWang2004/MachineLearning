@@ -14,7 +14,7 @@ def apply_g1_stage(cfg, stage, kick_sigma=None):
         raise ValueError("--kick_sigma requires a kick task at stage 5, 6a or 6b")
     if stage is None:
         return
-    if task in ("G1", "Q1", "Q1_WalkForKick") and stage in ("1", "2"):
+    if task in ("G1", "G1_History_Walk_V2", "Q1", "Q1_WalkForKick") and stage in ("1", "2"):
         cfg["rewards"]["use_swing_reward_scaling"] = stage == "2"
         return
     if not is_kick or stage not in KICK_STAGES:

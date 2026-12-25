@@ -93,9 +93,10 @@ class T1(BaseTask):
         termination_contact_names = []
         for name in self.cfg["rewards"]["terminate_contacts_on"]:
             termination_contact_names.extend([s for s in body_names if name in s])
-        self.base_indice = self.gym.find_asset_rigid_body_index(robot_asset, asset_cfg["base_name"])
-        if  self.base_indice == -1:
-            raise Exception("Origin Index Unknown!")
+        self.base_indice = body_names.index(asset_cfg["base_name"])
+        # The IMU can be on the pelvis while the main mass and push disturbances act on the torso.
+        self.disturbance_index = (body_names.index(asset_cfg["disturbance_body"])
+                                  if "disturbance_body" in asset_cfg else self.base_indice)
 
         # prepare penalized and termination contact indices
         self.penalized_contact_indices = torch.zeros(len(penalized_contact_names), dtype=torch.long, device=self.device)
@@ -184,7 +185,7 @@ class T1(BaseTask):
 
     def _process_rigid_body_props(self, props, i):
         for j in range(self.num_bodies):
-            if j == self.base_indice:
+            if j == self.disturbance_index:
                 props[j].com.x, self.base_mass_scaled[i, 0] = apply_randomization(
                     props[j].com.x, self.cfg["randomization"]["base_com_x"], return_noise=True
                 )
@@ -696,19 +697,19 @@ class T1(BaseTask):
     def _push_robots(self):
         """Random push the robots. Emulates an impulse by setting a randomized force."""
         if self.common_step_counter % np.ceil(self.cfg["randomization"]["push_interval_s"] / self.dt) == 0:
-            self.pushing_forces[:, self.base_indice, :] = apply_randomization(
-                torch.zeros_like(self.pushing_forces[:, 0, :]),
+            self.pushing_forces[:, self.disturbance_index, :] = apply_randomization(
+                torch.zeros_like(self.pushing_forces[:, self.disturbance_index, :]),
                 self.cfg["randomization"].get("push_force"),
             )
-            self.pushing_torques[:, self.base_indice, :] = apply_randomization(
-                torch.zeros_like(self.pushing_torques[:, 0, :]),
+            self.pushing_torques[:, self.disturbance_index, :] = apply_randomization(
+                torch.zeros_like(self.pushing_torques[:, self.disturbance_index, :]),
                 self.cfg["randomization"].get("push_torque"),
             )
         elif self.common_step_counter % np.ceil(self.cfg["randomization"]["push_interval_s"] / self.dt) == np.ceil(
             self.cfg["randomization"]["push_duration_s"] / self.dt
         ):
-            self.pushing_forces[:, self.base_indice, :].zero_()
-            self.pushing_torques[:, self.base_indice, :].zero_()
+            self.pushing_forces[:, self.disturbance_index, :].zero_()
+            self.pushing_torques[:, self.disturbance_index, :].zero_()
 
         self.gym.apply_rigid_body_force_tensors(
             self.sim,
@@ -792,8 +793,8 @@ class T1(BaseTask):
                 self.base_mass_scaled,
                 apply_randomization(self.base_lin_vel, self.cfg["noise"].get("lin_vel")) * self.cfg["normalization"]["lin_vel"],
                 apply_randomization(self.base_pos[:, 2] - self.terrain.terrain_heights(self.base_pos), self.cfg["noise"].get("height")).unsqueeze(-1),
-                self.pushing_forces[:, 0, :] * self.cfg["normalization"]["push_force"],
-                self.pushing_torques[:, 0, :] * self.cfg["normalization"]["push_torque"],
+                self.pushing_forces[:, self.disturbance_index, :] * self.cfg["normalization"]["push_force"],
+                self.pushing_torques[:, self.disturbance_index, :] * self.cfg["normalization"]["push_torque"],
                 self.zero_obs.unsqueeze(-1),
                 self.zero_obs.unsqueeze(-1),
             ),

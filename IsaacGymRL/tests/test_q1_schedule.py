@@ -24,17 +24,20 @@ class Q1ScheduleTest(unittest.TestCase):
             run.assert_not_called()
             self.assertFalse(folder.exists())
             launch(folder)
-            self.assertEqual(len(PLAN), 17)
-            self.assertEqual(sum(stage.iterations for stage in PLAN), 42800)
+            self.assertEqual([stage.task for stage in PLAN],
+                             ["Q1"] * 2 + ["Q1_WalkForKick"] * 2 + ["Q1_Ball"] * 12)
+            self.assertEqual(PLAN[-1].stage, "6b")
+            self.assertEqual(sum(stage.iterations for stage in PLAN), 32800)
             self.assertEqual(run.call_count, len(PLAN))
             previous = None
             for index, (stage, call) in enumerate(zip(PLAN, run.call_args_list), 1):
                 cmd = call.args[0]
                 self.assertEqual("--history" in cmd, stage.task == "Q1")
                 checkpoint = [a for a in cmd if a.startswith("--checkpoint=")]
-                self.assertEqual(checkpoint, [] if index in (1, 3, 17) else [f"--checkpoint={previous}"])
-                if index == 17:
-                    self.assertFalse(any(a.startswith("--stage=") for a in cmd))
+                self.assertEqual(checkpoint, [] if index in (1, 3) else [f"--checkpoint={previous}"])
+                self.assertIn(f"--stage={stage.stage}", cmd)
+                if index == len(PLAN):
+                    before_last = previous
                 previous = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--log_dir=")))
                 previous = previous / "nn" / f"model_{stage.iterations}.pth"
             run.reset_mock()
@@ -43,7 +46,7 @@ class Q1ScheduleTest(unittest.TestCase):
             previous.unlink()
             launch(folder, resume=True)
             run.assert_called_once()
-            self.assertFalse(any(a.startswith("--checkpoint=") for a in run.call_args.args[0]))
+            self.assertIn(f"--checkpoint={before_last}", run.call_args.args[0])
             partial = previous.with_name("model_100.pth")
             previous.rename(partial)
             launch(folder, resume=True)
