@@ -1,6 +1,18 @@
 """Differentiable G1+ kinematics in Isaac Gym's xyzw quaternion convention."""
 
+import math
+
 import torch
+
+
+def wrap(angle):
+    return (angle + math.pi) % (2 * math.pi) - math.pi
+
+
+def angle_xy(vec):
+    # Avoid atan2(0, 0) and its undefined gradient for stationary balls.
+    x, y = vec[..., :2].unbind(-1)
+    return torch.atan2(y, torch.where(x.square() + y.square() < 1e-10, torch.ones_like(x), x))
 
 
 def multiply(a, b):

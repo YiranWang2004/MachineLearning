@@ -23,7 +23,7 @@ class Replay:
         self.last_touch.masked_fill_(contact.bool() & ~boundary.bool(), self.steps)
         self.steps += 1
 
-    def sample(self, batch, length, split=None, recent=None, impact_ratio=0.0):
+    def sample(self, batch, length, split=None, recent=None, impact_ratio=0.0, fields=None):
         """Sample chronological windows without crossing the ring's write head."""
         start = max(0, self.steps - min(self.length, recent or self.length))
         last = self.steps - length
@@ -43,13 +43,13 @@ class Replay:
                 rows[:count] = (hits[chosen] - offset).clamp(min=start, max=last)
                 ids[:count] = chosen + low
         index = (rows[None] + torch.arange(length, device=self.device)[:, None]) % self.length
-        return {k: v[index, ids] for k, v in self.data.items()}
+        return {k: self.data[k][index, ids] for k in (fields or self.data)}
 
-    def latest(self, steps):
+    def latest(self, steps, fields=None):
         if steps > min(self.steps, self.length):
             raise ValueError("Requested rollout is no longer in replay")
         idx = torch.arange(self.steps - steps, self.steps, device=self.device) % self.length
-        return {k: v[idx] for k, v in self.data.items()}
+        return {k: self.data[k][idx] for k in (fields or self.data)}
 
 
 def td_lambda(rewards, alive, values, gamma=0.99, lam=0.95):
